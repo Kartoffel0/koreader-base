@@ -1,22 +1,22 @@
 diff --git a/include/mupdf/fitz/device.h b/include/mupdf/fitz/device.h
-index eb60b69..f15afef 100644
+index 24c880d..5a598d4 100644
 --- a/include/mupdf/fitz/device.h
 +++ b/include/mupdf/fitz/device.h
-@@ -430,7 +430,8 @@ enum
- 	/* Hints */
+@@ -446,7 +446,8 @@ enum
  	FZ_DONT_INTERPOLATE_IMAGES = 1,
  	FZ_NO_CACHE = 2,
--	FZ_DONT_DECODE_IMAGES = 4
-+	FZ_DONT_DECODE_IMAGES = 4,
-+	FZ_IGNORE_RUBY_ANNOTATIONS = 8
+ 	FZ_DONT_DECODE_IMAGES = 4,
+-	FZ_NO_TILING = 8
++	FZ_NO_TILING = 8,
++	FZ_IGNORE_RUBY_ANNOTATIONS = 16
  };
  
  /**
 diff --git a/source/fitz/stext-device.c b/source/fitz/stext-device.c
-index df98a5e..f35f6b3 100644
+index e3ea386..a6b8731 100644
 --- a/source/fitz/stext-device.c
 +++ b/source/fitz/stext-device.c
-@@ -2936,6 +2936,10 @@ fz_new_stext_device_for_page(fz_context *ctx, fz_stext_page *page, const fz_stex
+@@ -3005,6 +3005,10 @@ fz_new_stext_device_for_page(fz_context *ctx, fz_stext_page *page, const fz_stex
  	if ((dev->flags & FZ_STEXT_PRESERVE_IMAGES) == 0 && (dev->opts.flags & FZ_STEXT_IGNORE_ACTUALTEXT) != 0)
  		dev->super.hints |= FZ_DONT_DECODE_IMAGES;
  
@@ -28,10 +28,10 @@ index df98a5e..f35f6b3 100644
  	dev->rect_len = 0;
  	dev->rects = NULL;
 diff --git a/source/html/html-imp.h b/source/html/html-imp.h
-index c5338fa..f9400aa 100644
+index 4a3f07a..1c89edf 100644
 --- a/source/html/html-imp.h
 +++ b/source/html/html-imp.h
-@@ -333,6 +333,7 @@ enum
+@@ -336,6 +336,7 @@ enum
  	BOX_BLOCK,		/* block-level: contains block, break, flow, and table boxes */
  	BOX_FLOW,		/* block-level: contains only inline boxes */
  	BOX_INLINE,		/* inline-level: contains only inline boxes */
@@ -39,7 +39,7 @@ index c5338fa..f9400aa 100644
  	BOX_TABLE,		/* table: contains table-row */
  	BOX_TABLE_ROW,		/* table-row: contains table-cell */
  	BOX_TABLE_CELL,		/* table-cell: contains block */
-@@ -526,7 +527,8 @@ enum
+@@ -540,7 +541,8 @@ enum
  	FLOW_IMAGE = 3,
  	FLOW_SBREAK = 4,
  	FLOW_SHYPHEN = 5,
@@ -50,10 +50,10 @@ index c5338fa..f9400aa 100644
  
  struct fz_html_flow_s
 diff --git a/source/html/html-layout.c b/source/html/html-layout.c
-index 7a0a673..1ec5b05 100644
+index 9316b98..bcbf569 100644
 --- a/source/html/html-layout.c
 +++ b/source/html/html-layout.c
-@@ -375,6 +375,15 @@ static float measure_line(fz_html_flow *node, fz_html_flow *end, float *baseline
+@@ -370,6 +370,15 @@ static float measure_line(fz_html_flow *node, fz_html_flow *end, float *baseline
  			if (node->h > max_a)
  				max_a = node->h;
  		}
@@ -69,7 +69,7 @@ index 7a0a673..1ec5b05 100644
  		else if (node->type != FLOW_SBREAK && node->type != FLOW_BREAK && node->type != FLOW_ANCHOR)
  		{
  			// Clamp ascender/descender to line-height size.
-@@ -393,6 +402,175 @@ static float measure_line(fz_html_flow *node, fz_html_flow *end, float *baseline
+@@ -388,6 +397,175 @@ static float measure_line(fz_html_flow *node, fz_html_flow *end, float *baseline
  	return h;
  }
  
@@ -245,16 +245,19 @@ index 7a0a673..1ec5b05 100644
  static void layout_line(fz_context *ctx, float indent, float page_w, float line_w, int align, fz_html_flow *start, fz_html_flow *end, fz_html_box *box, float baseline, float line_h)
  {
  	float x = box->s.layout.x + indent;
-@@ -515,6 +693,8 @@ static void layout_line(fz_context *ctx, float indent, float page_w, float line_
- 
- 		if (node->type == FLOW_IMAGE)
- 			node->y = y + baseline - node->h;
-+		else if (node->type == FLOW_RUBY)
-+			node->y = y + baseline + va;
- 		else
- 		{
+@@ -561,7 +739,10 @@ static void layout_line(fz_context *ctx, float indent, float page_w, float line_
+ 				break;
+ 			}
  			node->y = y + baseline + va;
-@@ -927,6 +1107,10 @@ static void layout_flow(fz_context *ctx, layout_data *ld, fz_html_box *box, fz_h
+-			node->h = node->box->s.layout.em;
++			/* Ruby units keep the height measured by layout_ruby
++			 * (annotation above the base text), unlike plain inlines. */
++			if (node->type != FLOW_RUBY)
++				node->h = node->box->s.layout.em;
+ 		}
+ 	}
+ 
+@@ -967,6 +1148,10 @@ static void layout_flow(fz_context *ctx, layout_data *ld, fz_html_box *box, fz_h
  		{
  			node->h = 0;
  		}
@@ -265,7 +268,7 @@ index 7a0a673..1ec5b05 100644
  		else
  		{
  			/* Note: already measured width in layout_update_widths */
-@@ -2929,7 +3113,7 @@ static void layout_update_styles(fz_context *ctx, fz_html_box *box, fz_html_box
+@@ -2964,7 +3149,7 @@ static void layout_update_styles(fz_context *ctx, fz_html_box *box, fz_html_box
  		else
  			box->s.layout.baseline = top_baseline;
  
@@ -274,7 +277,7 @@ index 7a0a673..1ec5b05 100644
  		{
  			float *margin = box->u.block.margin;
  			float *border = box->u.block.border;
-@@ -2990,6 +3174,18 @@ static void layout_update_widths(fz_context *ctx, fz_html_box *box, fz_html_box
+@@ -3025,6 +3210,18 @@ static void layout_update_widths(fz_context *ctx, fz_html_box *box, fz_html_box
  				}
  				else if (node->type == FLOW_WORD || node->type == FLOW_SPACE || node->type == FLOW_SHYPHEN)
  					measure_string_w(ctx, node, hb_buf);
@@ -293,7 +296,7 @@ index 7a0a673..1ec5b05 100644
  			}
  		}
  
-@@ -3261,6 +3457,125 @@ unpack_color(const fz_css_color src)
+@@ -3448,6 +3645,125 @@ unpack_color(const fz_css_color src)
  	return dst;
  }
  
@@ -419,7 +422,7 @@ index 7a0a673..1ec5b05 100644
  static inline int
  color_eq(fz_css_color a, fz_css_color b)
  {
-@@ -3316,7 +3631,7 @@ static int draw_flow_box(fz_context *ctx, fz_html_box *box, float page_top, floa
+@@ -4143,7 +4459,7 @@ static int draw_flow_box(fz_context *ctx, fz_html_box *box, float page_top, floa
  				}
  			}
  
@@ -428,7 +431,7 @@ index 7a0a673..1ec5b05 100644
  			{
  				if (node->y >= page_bot || node->y + node->h <= page_top)
  					continue;
-@@ -3496,6 +3811,33 @@ static int draw_flow_box(fz_context *ctx, fz_html_box *box, float page_top, floa
+@@ -4333,6 +4649,33 @@ static int draw_flow_box(fz_context *ctx, fz_html_box *box, float page_top, floa
  					y += y_advance * node_scale;
  				}
  			}
@@ -462,7 +465,7 @@ index 7a0a673..1ec5b05 100644
  			else if (node->type == FLOW_IMAGE)
  			{
  				if (text)
-@@ -3884,6 +4226,9 @@ static int draw_box(fz_context *ctx, fz_html_box *box, float page_top, float pag
+@@ -4541,6 +4884,9 @@ static int draw_box(fz_context *ctx, fz_html_box *box, float page_top, float pag
  
  	switch (box->type)
  	{
@@ -472,7 +475,7 @@ index 7a0a673..1ec5b05 100644
  	case BOX_TABLE_ROW:
  		if (restart && restart->end == box)
  			ret = 1;
-@@ -4617,6 +4962,25 @@ gather_text(fz_context *ctx, fz_html_box *box)
+@@ -4733,6 +5079,25 @@ gather_text(fz_context *ctx, fz_html_box *box)
  					text = fz_strdup(ctx, s);
  				}
  			}
@@ -499,19 +502,19 @@ index 7a0a673..1ec5b05 100644
  			{
  			}
 diff --git a/source/html/html-parse.c b/source/html/html-parse.c
-index de816eb..8f6960a 100644
+index 5bedf4b..14d9a52 100644
 --- a/source/html/html-parse.c
 +++ b/source/html/html-parse.c
-@@ -63,6 +63,8 @@ static const char *html_default_css =
- "ol{display:block;list-style-type:decimal;margin:1em 0;padding:0 0 0 30pt}"
- "p{display:block;margin:1em 0}"
+@@ -66,6 +66,8 @@ static const char *html_default_css =
  "pre{display:block;font-family:monospace;margin:1em 0;white-space:pre}"
+ "q:before{content:'\xe2\x80\x9c'}"
+ "q:after{content:'\xe2\x80\x9d'}"
 +"rp{display:none}"
 +"rt{font-size:0.5em}"
+ "s{text-decoration:line-through}"
  "samp{font-family:monospace}"
  "script{display:none}"
- "small{font-size:0.83em}"
-@@ -276,7 +278,7 @@ static fz_html_flow *add_flow(fz_context *ctx, fz_pool *pool, fz_html_box *top,
+@@ -311,7 +313,7 @@ static fz_html_flow *add_flow(fz_context *ctx, fz_pool *pool, fz_html_box *top,
  	fz_html_flow *flow;
  
  	/* Shouldn't happen, but bug 705324. */
@@ -520,7 +523,7 @@ index de816eb..8f6960a 100644
  		return NULL;
  
  	flow = fz_pool_alloc(ctx, pool, size);
-@@ -436,7 +438,7 @@ find_flow_encloser(fz_context *ctx, fz_html_box *flow)
+@@ -471,7 +473,7 @@ find_flow_encloser(fz_context *ctx, fz_html_box *flow)
  	 * this isn't always the case. In the absence of a reproducer
  	 * file, all I can do is try to patch around the issue so that
  	 * we won't crash. */
@@ -529,7 +532,7 @@ index de816eb..8f6960a 100644
  	{
  		if (flow->up == NULL)
  		{
-@@ -801,7 +803,7 @@ static fz_html_box *new_box(fz_context *ctx, struct genstate *g, fz_xml *node, i
+@@ -848,7 +850,7 @@ static fz_html_box *new_box(fz_context *ctx, struct genstate *g, fz_xml *node, i
  
  	if (type == BOX_INLINE)
  		box = fz_pool_alloc(ctx, g->pool, offsetof(fz_html_box, u));
@@ -538,7 +541,7 @@ index de816eb..8f6960a 100644
  		box = fz_pool_alloc(ctx, g->pool, offsetof(fz_html_box, u) + sizeof(box->u.flow));
  	else
  		box = fz_pool_alloc(ctx, g->pool, offsetof(fz_html_box, u) + sizeof(box->u.block));
-@@ -864,7 +866,7 @@ static fz_html_box *new_box(fz_context *ctx, struct genstate *g, fz_xml *node, i
+@@ -911,7 +913,7 @@ static fz_html_box *new_box(fz_context *ctx, struct genstate *g, fz_xml *node, i
  	if (g->href)
  		box->href = g->href;
  
@@ -547,16 +550,16 @@ index de816eb..8f6960a 100644
  	{
  		box->u.flow.head = NULL;
  		box->s.build.flow_tail = &box->u.flow.head;
-@@ -917,7 +919,7 @@ static fz_html_box *find_inline_context(fz_context *ctx, struct genstate *g, fz_
+@@ -966,7 +968,7 @@ static fz_html_box *find_inline_context(fz_context *ctx, struct genstate *g, fz_
  	fz_css_style style;
  	fz_html_box *flow_box;
  
--	if (box->type == BOX_FLOW || box->type == BOX_INLINE)
-+	if (box->type == BOX_FLOW || box->type == BOX_INLINE || box->type == BOX_RUBY)
+-	if (box->type == BOX_FLOW)
++	if (box->type == BOX_FLOW || box->type == BOX_RUBY)
  		return box;
  
- 	// We have an inline element that is not in an existing flow/inline context.
-@@ -1092,6 +1094,31 @@ static fz_html_box *gen2_inline(fz_context *ctx, struct genstate *g, fz_html_box
+ 	if (box->type == BOX_INLINE && !box->stop)
+@@ -1160,6 +1162,31 @@ static fz_html_box *gen2_inline(fz_context *ctx, struct genstate *g, fz_html_box
  	return this_box;
  }
  
@@ -588,9 +591,9 @@ index de816eb..8f6960a 100644
  static void gen2_break(fz_context *ctx, struct genstate *g, fz_html_box *root_box, fz_xml *node)
  {
  	fz_html_box *this_box;
-@@ -1518,6 +1545,10 @@ static void gen2_children(fz_context *ctx, struct genstate *g, fz_html_box *root
- 			{
- 				gen2_col(ctx, g, root_box, node, &match);
+@@ -1629,6 +1656,10 @@ static void gen2_children(fz_context *ctx, struct genstate *g, fz_html_box *root
+ 						gen2_tag(ctx, g, root_box, node, &match, display, &style);
+ 				}
  			}
 +			else if (tag[0]=='r' && tag[1]=='u' && tag[2]=='b' && tag[3]=='y' && tag[4]==0)
 +			{
@@ -599,7 +602,7 @@ index de816eb..8f6960a 100644
  			else
  			{
  				gen2_tag(ctx, g, root_box, node, &match, display, &style);
-@@ -1711,7 +1742,8 @@ static void fragment_cb(const uint32_t *fragment,
+@@ -1833,7 +1864,8 @@ static void fragment_cb(const uint32_t *fragment,
  			len = 1;
  		}
  		else if (data->flow->type == FLOW_BREAK || data->flow->type == FLOW_SBREAK ||
@@ -609,7 +612,7 @@ index de816eb..8f6960a 100644
  		{
  			len = 0;
  		}
-@@ -2382,6 +2414,7 @@ fz_debug_html_flow(fz_context *ctx, fz_html_flow *flow, int level)
+@@ -2633,6 +2665,7 @@ fz_debug_html_flow(fz_context *ctx, fz_html_flow *flow, int level)
  		case FLOW_BREAK: printf("break"); break;
  		case FLOW_IMAGE: printf("image"); break;
  		case FLOW_ANCHOR: printf("anchor"); break;
@@ -617,7 +620,7 @@ index de816eb..8f6960a 100644
  		}
  		printf(" script=%d", flow->script);
  		// printf(" y=%g x=%g w=%g", flow->y, flow->x, flow->w);
-@@ -2455,6 +2488,7 @@ fz_debug_html_box(fz_context *ctx, fz_html_box *box, int level)
+@@ -2706,6 +2739,7 @@ fz_debug_html_box(fz_context *ctx, fz_html_box *box, int level)
  		case BOX_BLOCK: printf("block"); break;
  		case BOX_FLOW: printf("flow"); break;
  		case BOX_INLINE: printf("inline"); break;
@@ -625,7 +628,7 @@ index de816eb..8f6960a 100644
  		case BOX_TABLE: printf("table"); break;
  		case BOX_TABLE_ROW: printf("table-row"); break;
  		case BOX_TABLE_CELL: printf("table-cell"); break;
-@@ -2517,7 +2551,7 @@ fz_debug_html_box(fz_context *ctx, fz_html_box *box, int level)
+@@ -2768,7 +2802,7 @@ fz_debug_html_box(fz_context *ctx, fz_html_box *box, int level)
  
  		if (box->down)
  			fz_debug_html_box(ctx, box->down, level + 1);
